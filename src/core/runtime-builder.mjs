@@ -104,7 +104,7 @@ const DEFAULT_ENABLED_MODULES = Object.freeze({
 
 const WHITESPACE_EDGE_RE = /^(\s*)([\s\S]*?)(\s*)$/;
 const LOWERCASE_IDENT_RE = /^[a-z0-9_.-]+$/;
-const MAX_TRANSLATABLE_LENGTH = 160;
+const MAX_TRANSLATABLE_LENGTH = 280;
 const MAX_PATTERN_LENGTH = 100;
 
 // ---- 内部通用工具函数 ----//
@@ -821,7 +821,7 @@ export function buildPreloadRuntimeScript(options = {}) {
   }
 
   function shouldSkipCore(core) {
-    if (!core || core.length > 160) {
+    if (!core || core.length > 280) {
       return true;
     }
     if (LOWERCASE_ID_RE.test(core)) {
@@ -1633,7 +1633,7 @@ export function buildMainHookScript(options = {}) {
   }
 
   function shouldSkipCore(core) {
-    if (!core || core.length > 160) {
+    if (!core || core.length > 280) {
       return true;
     }
     if (LOWERCASE_ID_RE.test(core)) {
