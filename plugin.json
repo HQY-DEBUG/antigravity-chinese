@@ -2,7 +2,7 @@
   "name": "antigravity-chinese",
   "displayName": "Antigravity 简体中文汉化套件",
   "version": "1.0.0",
-  "description": "为 Google Antigravity 2.0 提供桌面端核心界面简体中文汉化、可视化控制面板（MCP App）、自动备份与一键无损还原、代码与图标防误伤保护及中文交互规则。",
+  "description": "为 Google Antigravity 2.0 提供桌面端简体中文汉化（可视化控制面板、自动备份与一键还原、防误伤保护），并内置里程碑提交与及时推送、最多 8 个并发任务、Claude/Codex/Gemini 多模型协作的工作规则。",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/HQY-DEBUG/antigravity-chinese",
   "repository": {
