@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="28" y1="28" x2="228" y2="228" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="148" y1="148" x2="224" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <!-- 保持约 11% 透明边距，兼容亮色与暗色背景 -->
+  <rect x="28" y="28" width="200" height="200" rx="46" fill="url(#bgGrad)"/>
+  <rect x="31" y="31" width="194" height="194" rx="43" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="4"/>
+  <!-- 主体“文”字笔画，纯几何路径确保跨平台无字体依赖 -->
+  <path d="M120 58L130 72" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+  <path d="M68 86H180" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+  <path d="M154 88C146 126 126 156 76 182" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+  <path d="M94 94C108 130 132 158 176 182" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round"/>
+  <!-- 右下角 AGY 胶囊角标 -->
+  <rect x="138" y="168" width="76" height="40" rx="20" fill="url(#accentGrad)" stroke="#FFFFFF" stroke-width="4"/>
+  <text x="176" y="194" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, -apple-system, Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" letter-spacing="1">ZH</text>
+</svg>

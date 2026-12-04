@@ -1,0 +1,27 @@
+{
+  "name": "antigravity-chinese",
+  "version": "1.0.0",
+  "description": "Google Antigravity 2.0 原生简体中文汉化插件与桌面端 UI 安全本地化套件",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HQY-DEBUG/antigravity-chinese.git"
+  },
+  "bin": {
+    "agy-zh": "./bin/agy-zh.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/agy-zh.mjs",
+    "status": "node ./bin/agy-zh.mjs status",
+    "install-zh": "node ./bin/agy-zh.mjs install",
+    "restore-zh": "node ./bin/agy-zh.mjs restore",
+    "verify": "node ./bin/agy-zh.mjs verify",
+    "stats": "node ./bin/agy-zh.mjs stats",
+    "mcp": "node ./server/index.mjs",
+    "test": "node --test ./tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
