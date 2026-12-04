@@ -520,8 +520,14 @@ export function injectIntoPreloadSource(originalPreloadCode, preloadPayloadCode)
     throw new TypeError("preloadPayloadCode 必须为字符串");
   }
 
+  // 汉化脚本任何同步异常都不能中断原 preload 的执行，否则整个客户端界面会失去 IPC 能力
+  const guardedPayload =
+    `try {\n${payload}\n} catch (agyZhInjectError) {\n` +
+    `  try { console.error("[agy-zh] preload 注入脚本初始化失败:", agyZhInjectError); } catch (_ignored) {}\n` +
+    `}`;
+
   const cleaned = stripInjectedBlock(originalPreloadCode);
-  return `${cleaned}\n${MARKER_START}\n${payload}\n${MARKER_END}\n`;
+  return `${cleaned}\n${MARKER_START}\n${guardedPayload}\n${MARKER_END}\n`;
 }
 
 /**

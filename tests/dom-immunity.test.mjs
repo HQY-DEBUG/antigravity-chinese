@@ -568,3 +568,22 @@ test("4.2 主进程钩子在 vm + Mock Electron 中正确汉化菜单/托盘且�
   assert.equal(returnedConfig.enableNativeMenuZh, true);
   assert.equal(returnedConfig.enabledModules.electron, true);
 });
+
+// ---- 回归：注入脚本异常隔离（Codex 评审发现）----//
+
+test("注入脚本同步抛错时不会中断原 preload 后续逻辑，且幂等剥离仍然无损", () => {
+  const originalPreload = '"use strict";\nglobalThis.__before = true;\n';
+  const brokenPayload = '(() => { throw new Error("模拟初始化失败"); })();';
+  const injected = injectIntoPreloadSource(originalPreload, brokenPayload);
+
+  // 在注入块之后追加一句，模拟 preload 里排在后面的原有逻辑
+  const sandbox = { console: { error() {} }, __after: false };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(`${injected}\n__after = true;`, sandbox);
+
+  assert.equal(sandbox.__before, true);
+  assert.equal(sandbox.__after, true, "注入块抛错后，后续代码必须仍然执行");
+
+  assert.equal(stripInjectedBlock(injected), originalPreload);
+  assert.equal(injectIntoPreloadSource(injected, brokenPayload), injected);
+});
