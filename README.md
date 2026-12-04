@@ -5,6 +5,12 @@ Google Antigravity 2.0 的简体中文插件，包含两部分：
 1. **桌面端界面汉化**：汉化侧边栏、对话画布、设置中心、权限与沙盒、模型与子代理面板、插件市场、原生菜单与托盘，附带可视化控制面板。
 2. **协作工作规则**：每个阶段性进展都提交，提交后及时推送，最多 8 个并发任务，支持分派给 Claude、Codex、Gemini 协作。
 
+## 一键安装（推荐）
+
+双击运行 `scripts\install.bat`，它会依次：检查 Node.js、安装 Antigravity 插件、确认并关闭正在运行的 Antigravity、备份并注入汉化、完整性自检。还原英文原版运行 `scripts\uninstall.bat`。
+
+脚本发现 Antigravity 正在运行时会询问是否强制关闭，关闭会中断进行中的对话与任务，请先保存工作。完成后手动重新启动 Antigravity 即可。
+
 ## 安装插件
 
 ```powershell
