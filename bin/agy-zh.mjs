@@ -450,7 +450,9 @@ export function formatHelpText() {
 function normalizeStatusView(rawStatus, dataDir) {
   const status = rawStatus && typeof rawStatus === "object" ? rawStatus : {};
   const installation =
-    status.installation && typeof status.installation === "object" ? status.installation : status;
+    (status.detection && typeof status.detection === "object" && status.detection) ||
+    (status.installation && typeof status.installation === "object" && status.installation) ||
+    status;
   const userConfig =
     (status.userConfig && typeof status.userConfig === "object" && status.userConfig) ||
     (status.config && typeof status.config === "object" && status.config) ||
@@ -585,6 +587,13 @@ async function handleStatusCommand(parsed) {
 
   if (view.patchState && view.patchState.patchedAt) {
     lines.push(`最近注入时间   : ${view.patchState.patchedAt}`);
+  }
+  if (view.patchState && view.found && !view.isPatched) {
+    const prevVer = view.patchState.appVersion || "旧版";
+    const curVer = view.appVersion || "新版";
+    lines.push(
+      `版本更新提示   : 检测到客户端已由 ${prevVer} 更新至 ${curVer}，原补丁已被官方覆盖失效，请运行 agy-zh install 或 agy-zh sync 重新注入`
+    );
   }
 
   console.log(lines.join("\n"));
@@ -1108,6 +1117,78 @@ function handleModuleCommand(parsed) {
   return 1;
 }
 
+/**
+ * 执行 sync 子命令：检测是否因版本更新导致汉化失效，并在客户端未运行时静默重注入。
+ * @param {ReturnType<typeof parseCliArgs>} parsed 解析后的命令行参数
+ * @returns {Promise<number>} 退出码
+ */
+async function handleSyncCommand(parsed) {
+  const { syncLocalizationIfNeeded } = await import("../src/core/auto-patch.mjs");
+  const result = await syncLocalizationIfNeeded({
+    installDir: parsed.installDir,
+    dataDir: parsed.dataDir,
+  });
+
+  if (parsed.json) {
+    printJson({ command: "sync", ...result });
+    return result.ok ? 0 : 1;
+  }
+
+  console.log(`[${result.ok ? "同步完成" : "同步跳过"}] ${result.reason}`);
+  return result.ok ? 0 : 1;
+}
+
+/**
+ * 执行 auto-patch 子命令：管理版本更新自动重汉化守护任务（enable | disable | status）。
+ * @param {ReturnType<typeof parseCliArgs>} parsed 解析后的命令行参数
+ * @returns {Promise<number>} 退出码
+ */
+async function handleAutoPatchCommand(parsed) {
+  const {
+    enableAutoPatchTask,
+    disableAutoPatchTask,
+    getAutoPatchTaskStatus,
+  } = await import("../src/core/auto-patch.mjs");
+  const action = parsed.args[0] || "status";
+
+  if (action === "status") {
+    const status = getAutoPatchTaskStatus({ dataDir: parsed.dataDir });
+    if (parsed.json) {
+      printJson({ ok: true, command: "auto-patch", action, ...status });
+      return 0;
+    }
+    console.log(`守护状态 : ${status.enabled ? "已启用" : "未启用"} (${status.reason})`);
+    return 0;
+  }
+
+  if (action === "enable") {
+    const result = enableAutoPatchTask({ dataDir: parsed.dataDir });
+    if (parsed.json) {
+      printJson({ command: "auto-patch", action, ...result });
+      return result.ok ? 0 : 1;
+    }
+    console.log(result.message);
+    return result.ok ? 0 : 1;
+  }
+
+  if (action === "disable") {
+    const result = disableAutoPatchTask({ dataDir: parsed.dataDir });
+    if (parsed.json) {
+      printJson({ command: "auto-patch", action, ...result });
+      return result.ok ? 0 : 1;
+    }
+    console.log(result.message);
+    return result.ok ? 0 : 1;
+  }
+
+  printFailure(
+    parsed.json,
+    `不支持的 auto-patch 子操作: ${action}`,
+    "可用操作：auto-patch enable | auto-patch disable | auto-patch status"
+  );
+  return 1;
+}
+
 // ---- 主执行入口 ----//
 
 /**
@@ -1164,6 +1245,11 @@ export async function runCli(argv = process.argv.slice(2)) {
         return handleOverrideCommand(parsed);
       case "module":
         return handleModuleCommand(parsed);
+      case "sync":
+      case "auto-repatch":
+        return await handleSyncCommand(parsed);
+      case "auto-patch":
+        return await handleAutoPatchCommand(parsed);
       default:
         printFailure(
           parsed.json,

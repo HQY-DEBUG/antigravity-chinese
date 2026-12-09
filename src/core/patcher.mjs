@@ -535,11 +535,16 @@ export function getFullStatus(options = {}) {
   const patchState = loadPatchState(resolvedDataDir);
   const dictionaryStats = getDictionaryStats();
   const compiled = buildCompiledDictionary(userConfig);
+  const updateInvalidated = Boolean(
+    patchState && detection.found && !detection.isPatched
+  );
 
   return {
     detection,
     userConfig,
     patchState,
+    updateInvalidated,
+    previousPatchedVersion: patchState?.appVersion || "",
     dictionaryStats,
     activeDictionary: {
       exactCount: compiled.exactCount,

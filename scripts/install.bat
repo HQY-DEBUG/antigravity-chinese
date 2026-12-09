@@ -83,8 +83,13 @@ if errorlevel 1 (
 )
 
 echo.
+echo [5/5] 正在启用版本更新自动重汉化守护（后台每 5 分钟静默检测，零窗口闪烁）...
+node bin\agy-zh.mjs auto-patch enable
+
+echo.
 echo ==============================================
 echo   安装完成！请重新启动 Antigravity 使汉化生效。
+echo   官方升级后若失效，守护任务会在退出客户端后自动恢复汉化。
 echo   还原英文原版：运行 scripts\uninstall.bat
 echo ==============================================
 echo.

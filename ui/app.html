@@ -1382,6 +1382,7 @@
             </button>
             <button class="btn" id="btnDryRun" type="button">预检模式 (Dry Run)</button>
             <button class="btn" id="btnRefreshStatus" type="button">刷新状态</button>
+            <button class="btn" id="btnToggleAutoPatch" type="button" title="在官方更新覆盖客户端后自动重新汉化">自动守护：检测中</button>
           </div>
         </div>
       </div>
@@ -1601,6 +1602,7 @@
         busyToolCount: 0,
         lastInstallDir: "",
         installation: null,
+        rawStatus: null,
         config: {
           enabled: true,
           installDir: "",
@@ -2004,6 +2006,9 @@
 
       function applyStructuredPayload(sc) {
         if (!isPlainObj(sc)) return;
+        if (isPlainObj(sc.fullStatus) || isPlainObj(sc.detection) || isPlainObj(sc.autoPatchStatus)) {
+          state.rawStatus = isPlainObj(sc.fullStatus) ? sc.fullStatus : sc;
+        }
 
         // 兼容状态字段（可能挂载在 installation / detection / status 或根对象）
         const inst = isPlainObj(sc.installation)
@@ -2214,6 +2219,29 @@
         btnRestore.disabled = state.busyToolCount > 0 || !clientFound || (!hasBackup && !isPatched);
         document.getElementById("btnVerifyPatch").disabled = state.busyToolCount > 0 || !clientFound;
         document.getElementById("btnDryRun").disabled = state.busyToolCount > 0 || !clientFound;
+
+        const autoBtn = document.getElementById("btnToggleAutoPatch");
+        const autoStatus = state.rawStatus && state.rawStatus.autoPatchStatus;
+        if (autoBtn) {
+          if (autoStatus && autoStatus.supported === false) {
+            autoBtn.textContent = "自动守护：仅支持 Windows";
+            autoBtn.disabled = true;
+          } else {
+            const on = Boolean(autoStatus && autoStatus.enabled);
+            autoBtn.textContent = on ? "自动守护：已开启" : "自动守护：未开启";
+            autoBtn.disabled = state.busyToolCount > 0;
+          }
+        }
+
+        if (!state.feedback && state.rawStatus && state.rawStatus.updateInvalidated) {
+          const prev = state.rawStatus.previousPatchedVersion || "旧版";
+          const cur = (inst && inst.appVersion) || "新版";
+          state.feedback = {
+            kind: "warn",
+            title: "检测到客户端版本已更新（" + prev + " → " + cur + "）",
+            body: "官方更新覆盖了原汉化补丁，可点击“立即应用中文汉化”，或开启“自动守护”在客户端退出后自动恢复。"
+          };
+        }
 
         renderFeedbackBanner();
         renderVerifyCard();
@@ -2700,6 +2728,16 @@
         document.getElementById("btnRefreshStatus").addEventListener("click", function () {
           refreshStatus(getEffectiveInstallDir()).then(function () {
             showToast("状态已刷新", "success");
+          }).catch(function () {});
+        });
+
+        document.getElementById("btnToggleAutoPatch").addEventListener("click", function () {
+          const autoStatus = state.rawStatus && state.rawStatus.autoPatchStatus;
+          const nextEnabled = !(autoStatus && autoStatus.enabled);
+          callServerTool("update_user_config", { autoPatchEnabled: nextEnabled }).then(function (sc) {
+            applyStructuredPayload(sc);
+            renderOverview();
+            showToast(nextEnabled ? "已开启版本更新自动重汉化守护" : "已关闭版本更新自动重汉化守护", "success");
           }).catch(function () {});
         });
 

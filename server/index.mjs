@@ -26,6 +26,11 @@ import {
   restoreLocalization,
   verifyLocalization,
 } from "../src/core/patcher.mjs";
+import {
+  getAutoPatchTaskStatus,
+  enableAutoPatchTask,
+  disableAutoPatchTask,
+} from "../src/core/auto-patch.mjs";
 import { searchDictionary } from "../src/dictionaries/index.mjs";
 
 // ---- 协议与资源常量 ----//
@@ -264,6 +269,10 @@ const TOOLS_DEFINITIONS = Object.freeze([
           type: "array",
           items: { type: "string" },
           description: "可选：额外排除翻译的 CSS 选择器列表",
+        },
+        autoPatchEnabled: {
+          type: "boolean",
+          description: "可选：开启或关闭 Windows 版本更新自动重汉化守护任务",
         },
       },
     },
@@ -763,6 +772,7 @@ export function createMcpServerHandler(options = {}) {
         const requestedTab = typeof args.tab === "string" ? args.tab.trim() : "";
         const initialTab = VALID_PANEL_TABS.has(requestedTab) ? requestedTab : "overview";
         const fullStatus = await getFullStatus({ installDir, dataDir: callDataDir });
+        fullStatus.autoPatchStatus = getAutoPatchTaskStatus({ dataDir: callDataDir });
         const sampleResult = searchDictionary({
           limit: SAMPLE_ENTRY_LIMIT,
           customOverrides: fullStatus.userConfig?.customOverrides,
@@ -792,6 +802,7 @@ export function createMcpServerHandler(options = {}) {
 
       case "get_localization_status": {
         const fullStatus = await getFullStatus({ installDir, dataDir: callDataDir });
+        fullStatus.autoPatchStatus = getAutoPatchTaskStatus({ dataDir: callDataDir });
         return {
           content: [
             {
@@ -945,10 +956,20 @@ export function createMcpServerHandler(options = {}) {
             ? saveUserConfig(patch, callDataDir)
             : loadUserConfig(callDataDir);
 
+        if (typeof args.autoPatchEnabled === "boolean") {
+          if (args.autoPatchEnabled) {
+            enableAutoPatchTask({ dataDir: callDataDir });
+          } else {
+            disableAutoPatchTask({ dataDir: callDataDir });
+          }
+          updatedFields.push(`autoPatchEnabled=${args.autoPatchEnabled}`);
+        }
+
         const fullStatus = await getFullStatus({
           installDir: updatedConfig.installDir,
           dataDir: callDataDir,
         });
+        fullStatus.autoPatchStatus = getAutoPatchTaskStatus({ dataDir: callDataDir });
 
         const message =
           updatedFields.length > 0 ? "配置已更新" : "未提供变更字段，已返回当前配置";

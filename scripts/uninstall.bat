@@ -42,8 +42,10 @@ if errorlevel 1 (
     goto :fail
 )
 
+node bin\agy-zh.mjs auto-patch disable >nul 2>nul
+
 echo.
-echo 还原完成。重新启动 Antigravity 后即为英文原版。
+echo 还原完成。已清理自动守护任务，重新启动 Antigravity 后即为英文原版。
 echo.
 pause
 exit /b 0
