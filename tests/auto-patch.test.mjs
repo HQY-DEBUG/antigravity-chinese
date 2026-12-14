@@ -16,8 +16,10 @@ import {
 } from "../src/core/patcher.mjs";
 import {
   buildHiddenVbsContent,
+  buildLauncherVbsContent,
   getAutoPatchScriptPath,
   syncLocalizationIfNeeded,
+  watchAfterQuit,
 } from "../src/core/auto-patch.mjs";
 import { writeFixtureAsar } from "./helpers/fixture-asar.mjs";
 
@@ -110,4 +112,36 @@ test("4. buildHiddenVbsContent 生成合法隐藏窗口 VBS 且拦截受限路�
   assert.ok(vbs.includes('CreateObject("WScript.Shell").Run'));
   assert.ok(vbs.includes(", 0, False"));
   assert.ok(vbs.includes("sync"));
+
+  const launcherVbs = buildLauncherVbsContent({
+    nodePath: "C:\\Program Files\\nodejs\\node.exe",
+    cliPath: "e:\\hqy\\antigravity-chinese\\bin\\agy-zh.mjs",
+    exePath: "C:\\Users\\demo\\Antigravity.exe",
+    dataDir,
+  });
+  assert.ok(launcherVbs.includes("sync"));
+  assert.ok(launcherVbs.includes("Antigravity.exe"));
+});
+
+test("5. watchAfterQuit 在客户端退出后检测到新版覆盖 app.asar 时自动抢先重汉化", async () => {
+  const firstInstall = applyLocalization({ installDir, dataDir });
+  assert.equal(firstInstall.ok, true);
+
+  // 模拟退出后 120ms 官方更新器覆盖写入了干净的新版 app.asar
+  setTimeout(() => {
+    writeFixtureAsar(path.join(installDir, "resources", "app.asar"));
+  }, 120);
+
+  const watchResult = await watchAfterQuit({
+    installDir,
+    dataDir,
+    durationMs: 2500,
+    pollMs: 60,
+    stableWindowMs: 120,
+    isRunningChecker: () => false,
+  });
+
+  assert.equal(watchResult.ok, true);
+  assert.equal(watchResult.action, "repatched");
+  assert.equal(getFullStatus({ installDir, dataDir }).detection.isPatched, true);
 });

@@ -381,3 +381,208 @@ export function disableAutoPatchTask(options = {}) {
     message: "已关闭并清理版本更新自动重汉化守护任务。",
   };
 }
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 退出后短生命周期更新盯防器：
+ * 在客户端退出后（含点击“Restart to Update”升级重启）持续轮询一段时间。
+ * 一旦检测到 app.asar 被官方更新器覆盖为未汉化状态且文件写入稳定，
+ * 在新版客户端未锁定文件前抢先完成自动重汉化。
+ *
+ * @param {object} [options]
+ * @param {string} [options.installDir] 可选客户端安装路径
+ * @param {string} [options.dataDir] 可选配置数据目录
+ * @param {number} [options.durationMs=90000] 最长盯防时长（毫秒）
+ * @param {number} [options.pollMs=800] 轮询间隔（毫秒）
+ * @param {number} [options.stableWindowMs=1200] 文件写入稳定确认窗口（毫秒）
+ * @param {() => boolean | Promise<boolean>} [options.isRunningChecker] 进程检测器
+ * @returns {Promise<object>} 盯防结果
+ */
+export async function watchAfterQuit(options = {}) {
+  const installDir = typeof options.installDir === "string" ? options.installDir : "";
+  const dataDir = typeof options.dataDir === "string" ? options.dataDir : "";
+  const durationMs = Math.max(100, Number(options.durationMs) || 90000);
+  const pollMs = Math.max(50, Number(options.pollMs) || 800);
+  const stableWindowMs = Math.max(0, Number(options.stableWindowMs ?? 1200));
+  const isRunningChecker =
+    typeof options.isRunningChecker === "function"
+      ? options.isRunningChecker
+      : isAntigravityProcessRunning;
+
+  const deadline = Date.now() + durationMs;
+  let lastSnapshot = "";
+  let stableSince = 0;
+  let lockRetryCount = 0;
+
+  while (Date.now() <= deadline) {
+    const patchState = loadPatchState(dataDir);
+    if (!patchState) {
+      return { ok: true, action: "noop", reason: "未开启汉化或已主动还原" };
+    }
+
+    const status = await getFullStatus({ installDir, dataDir });
+    const detection = status.detection;
+    if (detection && detection.found && !detection.isPatched) {
+      try {
+        const stat = fs.statSync(detection.asarPath);
+        const snap = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+        if (snap !== lastSnapshot) {
+          lastSnapshot = snap;
+          stableSince = Date.now();
+        } else if (Date.now() - stableSince >= stableWindowMs) {
+          const isRunning = Boolean(await isRunningChecker());
+          if (!isRunning) {
+            const applyResult = await applyLocalization({ installDir, dataDir });
+            if (applyResult && applyResult.ok) {
+              return {
+                ok: true,
+                action: "repatched",
+                previousVersion: patchState.appVersion || "",
+                currentVersion: detection.appVersion || "",
+                result: applyResult,
+              };
+            }
+            if (applyResult && applyResult.code === "FILE_LOCKED" && lockRetryCount < 3) {
+              lockRetryCount += 1;
+            } else {
+              return {
+                ok: false,
+                action: "failed",
+                reason: applyResult?.message || "自动重汉化失败",
+              };
+            }
+          }
+        }
+      } catch {
+        // 更新器可能正在替换文件，忽略瞬态错误继续下轮检查
+      }
+    }
+
+    if (Date.now() + pollMs > deadline) {
+      break;
+    }
+    await sleep(pollMs);
+  }
+
+  return {
+    ok: true,
+    action: "timeout_noop",
+    reason: "盯防窗口期内未检测到可立即重汉化的未锁定更新",
+  };
+}
+
+/**
+ * 生成“先同步汉化再启动 Antigravity”的隐藏启动脚本内容。
+ * @param {object} options
+ * @param {string} [options.nodePath] Node.js 路径
+ * @param {string} options.cliPath agy-zh.mjs 路径
+ * @param {string} options.exePath Antigravity.exe 路径
+ * @param {string} [options.dataDir] 可选配置数据目录
+ * @returns {string} VBScript 源码
+ */
+export function buildLauncherVbsContent({
+  nodePath = process.execPath,
+  cliPath,
+  exePath,
+  dataDir = "",
+}) {
+  if (!cliPath || !exePath) {
+    throw new Error("cliPath 与 exePath 不能为空");
+  }
+  assertAllowedPath(nodePath);
+  assertAllowedPath(cliPath);
+  assertAllowedPath(exePath);
+
+  const cleanDataDir =
+    typeof dataDir === "string" && dataDir.trim() && dataDir.trim() !== "${PLUGIN_DATA}"
+      ? dataDir.trim()
+      : "";
+  if (cleanDataDir) {
+    assertAllowedPath(cleanDataDir);
+  }
+
+  const syncArgs = [`"${nodePath}"`, `"${cliPath}"`, "sync"];
+  if (cleanDataDir) {
+    syncArgs.push(`--data-dir="${cleanDataDir}"`);
+  }
+
+  return [
+    "' Antigravity 中文启动器：启动前自动检查并补齐版本更新后的汉化",
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.Run "${escapeVbsString(syncArgs.join(" "))}", 0, True`,
+    `sh.Run "${escapeVbsString(`"${exePath}"`)}", 1, False`,
+    "",
+  ].join("\r\n");
+}
+
+/**
+ * 在用户数据目录生成启动脚本，并在 Windows 桌面创建“Antigravity (中文版).lnk”快捷方式。
+ * @param {object} [options]
+ * @param {string} [options.installDir] 可选客户端目录
+ * @param {string} [options.dataDir] 可选配置数据目录
+ * @param {string} [options.cliPath] 可选 CLI 路径
+ * @returns {Promise<object>} 创建结果
+ */
+export async function createChineseLauncherShortcut(options = {}) {
+  if (process.platform !== "win32") {
+    return { ok: false, supported: false, message: "快捷方式启动器仅支持 Windows" };
+  }
+
+  const dataDir = typeof options.dataDir === "string" ? options.dataDir : "";
+  const installDir = typeof options.installDir === "string" ? options.installDir : "";
+  const status = await getFullStatus({ installDir, dataDir });
+  if (!status.detection?.found || !status.detection.exePath) {
+    return { ok: false, message: "未检测到 Antigravity 客户端，无法创建快捷方式" };
+  }
+
+  const resolvedDataDir = resolveDataDir(dataDir);
+  fs.mkdirSync(resolvedDataDir, { recursive: true });
+  const cliPath = options.cliPath || resolveDefaultCliPath();
+  const launcherPath = path.join(resolvedDataDir, "launch-antigravity-zh.vbs");
+  fs.writeFileSync(
+    launcherPath,
+    buildLauncherVbsContent({
+      nodePath: process.execPath,
+      cliPath,
+      exePath: status.detection.exePath,
+      dataDir: resolvedDataDir,
+    }),
+    "utf8"
+  );
+
+  const desktopDir = path.join(process.env.USERPROFILE || "", "Desktop");
+  const shortcutPath = path.join(desktopDir, "Antigravity (中文启动).lnk");
+  const psScript = [
+    "$ws = New-Object -ComObject WScript.Shell;",
+    `$sc = $ws.CreateShortcut('${shortcutPath.replace(/'/g, "''")}');`,
+    "$sc.TargetPath = 'wscript.exe';",
+    `$sc.Arguments = '//B //Nologo "${launcherPath.replace(/'/g, "''")}"';`,
+    `$sc.IconLocation = '${status.detection.exePath.replace(/'/g, "''")},0';`,
+    `$sc.WorkingDirectory = '${status.detection.installDir.replace(/'/g, "''")}';`,
+    "$sc.Description = '启动 Antigravity（启动前自动检测并恢复中文汉化）';",
+    "$sc.Save();",
+  ].join(" ");
+
+  try {
+    execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript], {
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return {
+      ok: true,
+      launcherPath,
+      shortcutPath,
+      message: `已创建桌面快捷方式：${shortcutPath}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      launcherPath,
+      message: `创建桌面快捷方式失败: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}

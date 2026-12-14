@@ -6,6 +6,8 @@
  * 幂等注入与剥离源码工具，以及无 Electron 依赖的纯 JS 单元测试评估器。
  */
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { MARKER_START, MARKER_END, MAIN_HOOK_REL_PATH } from "./detector.mjs";
 import {
   DICTIONARY_MODULES,
@@ -1477,6 +1479,19 @@ export function buildMainHookScript(options = {}) {
   const inlinePatternsJson = safeSerializeForInlineJs(serializedPatternRules);
   const inlineDefaultModulesJson = safeSerializeForInlineJs(DEFAULT_ENABLED_MODULES);
   const inlineFallbackDirJson = safeSerializeForInlineJs(fallbackDataDir);
+  const defaultWatchCliPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "..",
+    "bin",
+    "agy-zh.mjs"
+  );
+  const watchCliPath =
+    typeof options.watchCliPath === "string"
+      ? options.watchCliPath
+      : defaultWatchCliPath;
+  const inlineWatchCliPathJson = safeSerializeForInlineJs(watchCliPath);
+  const inlineWatchNodePathJson = safeSerializeForInlineJs(process.execPath || "node");
 
   return `"use strict";
 
@@ -1896,6 +1911,54 @@ export function buildMainHookScript(options = {}) {
     }
   } catch {
     // 忽略 IPC 注册异常
+  }
+
+  // 5. 客户端退出时启动短生命周期更新盯防器：若官方升级覆盖了 app.asar，抢在重启前自动重汉化
+  try {
+    var WATCH_CLI_PATH = ${inlineWatchCliPathJson};
+    var WATCH_NODE_PATH = ${inlineWatchNodePathJson};
+    if (electron && electron.app && typeof electron.app.on === "function" && WATCH_CLI_PATH) {
+      var spawnedPostUpdateWatch = false;
+      electron.app.on("will-quit", function () {
+        if (spawnedPostUpdateWatch) {
+          return;
+        }
+        spawnedPostUpdateWatch = true;
+        try {
+          var cfg = loadUserConfigSafe();
+          if (cfg.enabled === false) {
+            return;
+          }
+          var resolvedDir = resolveConfigDir();
+          if (!fs.existsSync(path.join(resolvedDir, "patch-state.json"))) {
+            return;
+          }
+          if (!fs.existsSync(WATCH_CLI_PATH)) {
+            return;
+          }
+          var cp = require("child_process");
+          var nodeBin =
+            WATCH_NODE_PATH && fs.existsSync(WATCH_NODE_PATH) ? WATCH_NODE_PATH : "node";
+          var child = cp.spawn(
+            nodeBin,
+            [WATCH_CLI_PATH, "post-update-watch", "--data-dir=" + resolvedDir],
+            {
+              cwd: resolvedDir,
+              detached: true,
+              stdio: "ignore",
+              windowsHide: true
+            }
+          );
+          if (child && typeof child.unref === "function") {
+            child.unref();
+          }
+        } catch {
+          // 绝不阻塞客户端正常退出
+        }
+      });
+    }
+  } catch {
+    // 忽略退出盯防注册异常
   }
 })();`;
 }

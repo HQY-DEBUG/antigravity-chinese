@@ -1189,6 +1189,42 @@ async function handleAutoPatchCommand(parsed) {
   return 1;
 }
 
+/**
+ * 执行 post-update-watch 子命令：在客户端退出后 90 秒内盯防官方升级覆盖并抢先重汉化。
+ * @param {ReturnType<typeof parseCliArgs>} parsed 解析后的命令行参数
+ * @returns {Promise<number>} 退出码
+ */
+async function handlePostUpdateWatchCommand(parsed) {
+  const { watchAfterQuit } = await import("../src/core/auto-patch.mjs");
+  const result = await watchAfterQuit({
+    installDir: parsed.installDir,
+    dataDir: parsed.dataDir,
+  });
+  if (parsed.json) {
+    printJson({ command: "post-update-watch", ...result });
+  }
+  return result.ok ? 0 : 1;
+}
+
+/**
+ * 执行 launcher 子命令：创建桌面“Antigravity (中文启动)”快捷方式（启动前自动同步汉化）。
+ * @param {ReturnType<typeof parseCliArgs>} parsed 解析后的命令行参数
+ * @returns {Promise<number>} 退出码
+ */
+async function handleLauncherCommand(parsed) {
+  const { createChineseLauncherShortcut } = await import("../src/core/auto-patch.mjs");
+  const result = await createChineseLauncherShortcut({
+    installDir: parsed.installDir,
+    dataDir: parsed.dataDir,
+  });
+  if (parsed.json) {
+    printJson({ command: "launcher", ...result });
+    return result.ok ? 0 : 1;
+  }
+  console.log(result.message);
+  return result.ok ? 0 : 1;
+}
+
 // ---- 主执行入口 ----//
 
 /**
@@ -1250,6 +1286,10 @@ export async function runCli(argv = process.argv.slice(2)) {
         return await handleSyncCommand(parsed);
       case "auto-patch":
         return await handleAutoPatchCommand(parsed);
+      case "post-update-watch":
+        return await handlePostUpdateWatchCommand(parsed);
+      case "launcher":
+        return await handleLauncherCommand(parsed);
       default:
         printFailure(
           parsed.json,
