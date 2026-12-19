@@ -1225,6 +1225,25 @@ async function handleLauncherCommand(parsed) {
   return result.ok ? 0 : 1;
 }
 
+/**
+ * 执行 repatch-restart 子命令：关闭客户端、补丁注入并自动重启（供更新提示弹窗确认后调用）。
+ * @param {ReturnType<typeof parseCliArgs>} parsed 解析后的命令行参数
+ * @returns {Promise<number>} 退出码
+ */
+async function handleRepatchRestartCommand(parsed) {
+  const { repatchAndRestartClient } = await import("../src/core/auto-patch.mjs");
+  const result = await repatchAndRestartClient({
+    installDir: parsed.installDir,
+    dataDir: parsed.dataDir,
+  });
+  if (parsed.json) {
+    printJson({ command: "repatch-restart", ...result });
+  } else if (result.message) {
+    console.log(result.message);
+  }
+  return result.ok ? 0 : 1;
+}
+
 // ---- 主执行入口 ----//
 
 /**
@@ -1290,6 +1309,8 @@ export async function runCli(argv = process.argv.slice(2)) {
         return await handlePostUpdateWatchCommand(parsed);
       case "launcher":
         return await handleLauncherCommand(parsed);
+      case "repatch-restart":
+        return await handleRepatchRestartCommand(parsed);
       default:
         printFailure(
           parsed.json,

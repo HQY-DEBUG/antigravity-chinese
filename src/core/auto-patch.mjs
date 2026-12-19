@@ -17,10 +17,37 @@ import { resolveDataDir, loadPatchState } from "./user-config.mjs";
 
 export const AUTO_PATCH_TASK_NAME = "AntigravityChineseAutoPatch";
 const FORBIDDEN_SL2_PATTERN = /sl2/i;
+const MAX_LOG_LINES = 100;
 
 function assertAllowedPath(targetPath) {
   if (typeof targetPath === "string" && FORBIDDEN_SL2_PATTERN.test(targetPath)) {
     throw new Error(`拒绝访问受限路径: ${targetPath}`);
+  }
+}
+
+/**
+ * 将自动重汉化事件追加写入 auto-patch.log（滚动保留最近 100 行，绝不抛错）。
+ * @param {string} dataDir 配置数据目录
+ * @param {string} message 日志内容
+ */
+export function appendAutoPatchLog(dataDir, message) {
+  try {
+    const resolvedDir = resolveDataDir(dataDir);
+    assertAllowedPath(resolvedDir);
+    fs.mkdirSync(resolvedDir, { recursive: true });
+    const logPath = path.join(resolvedDir, "auto-patch.log");
+    const line = `[${new Date().toISOString()}] ${String(message).replace(/\r?\n/g, " ")}`;
+    let lines = [];
+    if (fs.existsSync(logPath)) {
+      lines = fs.readFileSync(logPath, "utf8").split(/\r?\n/).filter(Boolean);
+    }
+    lines.push(line);
+    if (lines.length > MAX_LOG_LINES) {
+      lines = lines.slice(-MAX_LOG_LINES);
+    }
+    fs.writeFileSync(logPath, `${lines.join("\n")}\n`, "utf8");
+  } catch {
+    // 日志写入失败绝不影响主流程
   }
 }
 
@@ -104,17 +131,20 @@ export async function syncLocalizationIfNeeded(options = {}) {
   const isRunning = Boolean(await isRunningChecker());
 
   if (isRunning) {
+    const reason = `检测到客户端已更新（${previousVersion || "旧版"} -> ${currentVersion || "新版"}），当前客户端正在运行，将在退出后自动重新注入汉化。`;
+    appendAutoPatchLog(dataDir, `sync: deferred_running (${previousVersion || "?"} -> ${currentVersion || "?"})`);
     return {
       ok: true,
       action: "deferred_running",
       previousVersion,
       currentVersion,
-      reason: `检测到客户端已更新（${previousVersion || "旧版"} -> ${currentVersion || "新版"}），当前客户端正在运行，将在退出后自动重新注入汉化。`,
+      reason,
     };
   }
 
   const applyResult = await applyLocalization({ installDir, dataDir });
   if (applyResult && applyResult.ok) {
+    appendAutoPatchLog(dataDir, `sync: repatched (${previousVersion || "?"} -> ${currentVersion || "?"})`);
     return {
       ok: true,
       action: "repatched",
@@ -125,6 +155,7 @@ export async function syncLocalizationIfNeeded(options = {}) {
     };
   }
 
+  appendAutoPatchLog(dataDir, `sync: failed (${applyResult?.code || "ERR"}: ${applyResult?.message || "unknown"})`);
   return {
     ok: false,
     action: "failed",
@@ -405,13 +436,14 @@ export async function watchAfterQuit(options = {}) {
   const installDir = typeof options.installDir === "string" ? options.installDir : "";
   const dataDir = typeof options.dataDir === "string" ? options.dataDir : "";
   const durationMs = Math.max(100, Number(options.durationMs) || 90000);
-  const pollMs = Math.max(50, Number(options.pollMs) || 800);
-  const stableWindowMs = Math.max(0, Number(options.stableWindowMs ?? 1200));
+  const pollMs = Math.max(50, Number(options.pollMs) || 250);
+  const stableWindowMs = Math.max(0, Number(options.stableWindowMs ?? 350));
   const isRunningChecker =
     typeof options.isRunningChecker === "function"
       ? options.isRunningChecker
       : isAntigravityProcessRunning;
 
+  appendAutoPatchLog(dataDir, "watch: started after quit");
   const deadline = Date.now() + durationMs;
   let lastSnapshot = "";
   let stableSince = 0;
@@ -437,6 +469,10 @@ export async function watchAfterQuit(options = {}) {
           if (!isRunning) {
             const applyResult = await applyLocalization({ installDir, dataDir });
             if (applyResult && applyResult.ok) {
+              appendAutoPatchLog(
+                dataDir,
+                `watch: repatched (${patchState.appVersion || "?"} -> ${detection.appVersion || "?"})`
+              );
               return {
                 ok: true,
                 action: "repatched",
@@ -445,9 +481,10 @@ export async function watchAfterQuit(options = {}) {
                 result: applyResult,
               };
             }
-            if (applyResult && applyResult.code === "FILE_LOCKED" && lockRetryCount < 3) {
+            if (applyResult && applyResult.code === "FILE_LOCKED" && lockRetryCount < 5) {
               lockRetryCount += 1;
             } else {
+              appendAutoPatchLog(dataDir, `watch: failed (${applyResult?.message || "unknown"})`);
               return {
                 ok: false,
                 action: "failed",
@@ -467,11 +504,158 @@ export async function watchAfterQuit(options = {}) {
     await sleep(pollMs);
   }
 
+  appendAutoPatchLog(dataDir, "watch: timeout_noop");
   return {
     ok: true,
     action: "timeout_noop",
     reason: "盯防窗口期内未检测到可立即重汉化的未锁定更新",
   };
+}
+
+/**
+ * 关闭正在运行的 Antigravity、重打中文补丁并自动重新启动客户端（供更新提示弹窗确认后调用）。
+ * @param {object} [options]
+ * @param {string} [options.installDir] 可选客户端目录
+ * @param {string} [options.dataDir] 可选配置数据目录
+ * @returns {Promise<object>} 执行结果
+ */
+export async function repatchAndRestartClient(options = {}) {
+  const installDir = typeof options.installDir === "string" ? options.installDir : "";
+  const dataDir = typeof options.dataDir === "string" ? options.dataDir : "";
+  const status = await getFullStatus({ installDir, dataDir });
+  if (!status.detection?.found) {
+    return { ok: false, message: "未检测到 Antigravity 客户端" };
+  }
+
+  if (process.platform === "win32" && isAntigravityProcessRunning()) {
+    try {
+      execFileSync("taskkill", ["/IM", "Antigravity.exe", "/T", "/F"], {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      // 若进程已退出则忽略
+    }
+    for (let i = 0; i < 15; i += 1) {
+      if (!isAntigravityProcessRunning()) {
+        break;
+      }
+      await sleep(300);
+    }
+  }
+
+  const applyResult = await applyLocalization({ installDir, dataDir });
+  appendAutoPatchLog(
+    dataDir,
+    `repatch-restart: ${applyResult.ok ? "ok" : applyResult.code} (${status.detection.appVersion || "?"})`
+  );
+
+  if (applyResult.ok && status.detection.exePath && fs.existsSync(status.detection.exePath)) {
+    const { spawn } = await import("node:child_process");
+    const child = spawn(status.detection.exePath, [], {
+      cwd: status.detection.installDir,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+    child.unref();
+  }
+
+  return applyResult;
+}
+
+/**
+ * 在检测到客户端版本更新导致汉化失效且客户端正在运行时，
+ * 异步弹出一次 Windows 确认框（30 分钟冷却），询问用户是否立即自动恢复中文并重启客户端。
+ * 绝不阻塞 MCP 协议响应，且在无 GUI / 测试环境下安全跳过。
+ *
+ * @param {object} [options]
+ * @param {string} [options.dataDir] 配置数据目录
+ * @param {string} [options.cliPath] agy-zh.mjs 路径
+ * @param {number} [options.cooldownMs=1800000] 提示冷却时间（默认 30 分钟）
+ */
+export async function triggerUpdateRecoveryPromptIfNeeded(options = {}) {
+  if (process.platform !== "win32" || process.env.AGY_ZH_NO_UPDATE_PROMPT === "1") {
+    return { prompted: false, reason: "skipped_env_or_platform" };
+  }
+
+  const dataDir = typeof options.dataDir === "string" ? options.dataDir : "";
+  const cooldownMs = Math.max(60000, Number(options.cooldownMs) || 30 * 60 * 1000);
+  const resolvedDir = resolveDataDir(dataDir);
+  assertAllowedPath(resolvedDir);
+
+  const patchState = loadPatchState(resolvedDir);
+  if (!patchState) {
+    return { prompted: false, reason: "no_patch_state" };
+  }
+
+  const status = await getFullStatus({ dataDir: resolvedDir });
+  if (!status.updateInvalidated) {
+    return { prompted: false, reason: "not_invalidated" };
+  }
+
+  const promptStatePath = path.join(resolvedDir, "update-prompt-state.json");
+  try {
+    if (fs.existsSync(promptStatePath)) {
+      const prev = JSON.parse(fs.readFileSync(promptStatePath, "utf8"));
+      if (
+        prev &&
+        prev.version === status.detection.appVersion &&
+        Date.now() - Number(prev.promptedAt || 0) < cooldownMs
+      ) {
+        return { prompted: false, reason: "cooldown" };
+      }
+    }
+  } catch {
+    // 忽略损坏的状态文件
+  }
+
+  try {
+    fs.mkdirSync(resolvedDir, { recursive: true });
+    fs.writeFileSync(
+      promptStatePath,
+      JSON.stringify({ version: status.detection.appVersion, promptedAt: Date.now() }),
+      "utf8"
+    );
+  } catch {
+    return { prompted: false, reason: "write_state_failed" };
+  }
+
+  const cliPath = options.cliPath || resolveDefaultCliPath();
+  if (!fs.existsSync(cliPath)) {
+    return { prompted: false, reason: "cli_missing" };
+  }
+
+  const promptVbsPath = path.join(resolvedDir, "prompt-update-recovery.vbs");
+  const curVer = status.detection.appVersion || "新版";
+  const prevVer = patchState.appVersion || "旧版";
+  const repatchCmd = `"${process.execPath}" "${cliPath}" repatch-restart --data-dir="${resolvedDir}"`;
+  const msg = `检测到 Antigravity 已从 ${prevVer} 更新至 ${curVer}，原中文汉化已被官方覆盖失效。是否立即关闭客户端、恢复中文汉化并自动重启？`;
+  const vbs = [
+    'Set sh = CreateObject("WScript.Shell")',
+    `ans = sh.Popup("${escapeVbsString(msg)}", 0, "Antigravity 中文汉化更新恢复", 4 + 32 + 4096)`,
+    "If ans = 6 Then",
+    `  sh.Run "${escapeVbsString(repatchCmd)}", 0, False`,
+    "End If",
+    "",
+  ].join("\r\n");
+  const vbsBuffer = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from(vbs, "utf16le"),
+  ]);
+  fs.writeFileSync(promptVbsPath, vbsBuffer);
+
+  const { spawn } = await import("node:child_process");
+  const child = spawn("wscript.exe", ["//B", "//Nologo", promptVbsPath], {
+    cwd: resolvedDir,
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  child.unref();
+  appendAutoPatchLog(resolvedDir, `prompt: shown for ${prevVer} -> ${curVer}`);
+  return { prompted: true, version: curVer };
 }
 
 /**

@@ -40,6 +40,7 @@ before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-zh-mcp-"));
   child = spawn(process.execPath, [SERVER_ENTRY, `--data-dir=${path.join(tempDir, "data")}`], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, AGY_ZH_NO_UPDATE_PROMPT: "1" },
     windowsHide: true,
   });
   child.stdout.setEncoding("utf8");

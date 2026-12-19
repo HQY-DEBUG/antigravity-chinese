@@ -37,7 +37,8 @@ if errorlevel 1 (
     echo [2/4] 未找到 agy 命令，跳过插件安装。可稍后手动执行：agy plugin install "%CD%"
     goto :after_plugin
 )
-echo [2/4] 正在安装 Antigravity 插件...
+echo [2/4] 正在安装/更新 Antigravity 插件...
+agy plugin uninstall antigravity-chinese >nul 2>nul
 agy plugin install "%CD%"
 if errorlevel 1 (
     echo [提示] 插件安装未成功，可能已安装过。将继续汉化客户端。

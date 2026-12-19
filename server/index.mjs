@@ -30,6 +30,7 @@ import {
   getAutoPatchTaskStatus,
   enableAutoPatchTask,
   disableAutoPatchTask,
+  triggerUpdateRecoveryPromptIfNeeded,
 } from "../src/core/auto-patch.mjs";
 import { searchDictionary } from "../src/dictionaries/index.mjs";
 
@@ -1421,6 +1422,10 @@ if (isDirectCliEntry()) {
     const cliDataDir = parseCliDataDir(process.argv.slice(2));
     const handler = createMcpServerHandler({ dataDir: cliDataDir });
     startStdioLoop(handler);
+    // 异步检测是否因官方客户端更新导致汉化失效；若失效则在冷却期外弹窗询问一键恢复（不阻塞 stdio）
+    setTimeout(() => {
+      void triggerUpdateRecoveryPromptIfNeeded({ dataDir: cliDataDir }).catch(() => {});
+    }, 3000);
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : String(error);
     logStderr(`启动 MCP 服务失败: ${errMsg}`);
